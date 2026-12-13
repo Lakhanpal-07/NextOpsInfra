@@ -7,9 +7,9 @@ terraform {
   }
 
   backend "azurerm" {
-    resource_group_name  = "rg-nextops-dev"
-    storage_account_name = "stnextopsdev"
-    container_name       = "tfstate"
+    resource_group_name  = "nextops-dev-tfstate-rg"
+    storage_account_name = "nextopsdevtfstate"
+    container_name       = "tfstate123"
     key                  = "qa.tfstate"
   }
 }

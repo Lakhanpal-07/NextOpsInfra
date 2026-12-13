@@ -1,0 +1,153 @@
+trigger: none
+pr: none
+
+parameters:
+  - name: environment
+    displayName: Environment to deploy
+    type: string
+    default: dev
+    values:
+      - dev
+      - qa
+      - prod
+  - name: ssh_source_address_prefix
+    displayName: Admin public IP CIDR allowed to SSH (for example 203.0.113.10/32)
+    type: string
+    default: ''
+
+variables:
+  - group: nextops-terraform
+
+stages:
+  - stage: IaCScan
+    displayName: Scan infrastructure code
+    jobs:
+      - job: Scan
+        displayName: Check Terraform security
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: self
+
+          - bash: |
+              set -euo pipefail
+              docker run --rm \
+                -v "$(Build.SourcesDirectory):/repo:ro" \
+                bridgecrew/checkov:3.4.14 \
+                -d /repo \
+                --framework terraform \
+                --hard-fail-on HIGH,CRITICAL \
+                --skip-path /repo/environments/dev/.terraform \
+                --skip-path /repo/environments/qa/.terraform \
+                --skip-path /repo/environments/prod/.terraform
+            displayName: Checkov IaC scan
+
+          - bash: |
+              set -euo pipefail
+              kics_dir="$(mktemp -d)"
+              trap 'rm -rf "$kics_dir"' EXIT
+              docker run --rm \
+                -v "$(Build.SourcesDirectory):/repo:ro" \
+                -v "$kics_dir:/out" \
+                checkmarx/kics:v2.2.3 \
+                scan \
+                --path /repo \
+                --output-path /out \
+                --report-formats json \
+                --fail-on critical,high
+            displayName: KICS IaC scan
+
+          - bash: |
+              set -euo pipefail
+              docker run --rm \
+                -v "$(Build.SourcesDirectory):/repo:ro" \
+                aquasec/trivy:0.77.0 \
+                fs \
+                --scanners misconfig,secret \
+                --severity HIGH,CRITICAL \
+                --exit-code 1 \
+                --skip-dirs /repo/environments/dev/.terraform \
+                --skip-dirs /repo/environments/qa/.terraform \
+                --skip-dirs /repo/environments/prod/.terraform \
+                /repo
+            displayName: Trivy IaC and secret scan
+
+  - stage: TerraformDeploy
+    displayName: Deploy ${{ parameters.environment }}
+    dependsOn: IaCScan
+    jobs:
+      - deployment: DeployTerraform
+        displayName: Terraform ${{ parameters.environment }}
+        environment: ${{ parameters.environment }}
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - bash: |
+                    set -euo pipefail
+                    archive="terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+                    temp_dir="$(mktemp -d)"
+                    trap 'rm -rf "$temp_dir"' EXIT
+
+                    curl --fail --silent --show-error --location \
+                      "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/${archive}" \
+                      --output "$temp_dir/$archive"
+                    echo "${TERRAFORM_SHA256}  $temp_dir/$archive" | sha256sum --check --status
+                    unzip -q "$temp_dir/$archive" -d "$temp_dir"
+                    sudo install -m 0755 "$temp_dir/terraform" /usr/local/bin/terraform
+                    terraform version
+                  displayName: Install pinned Terraform
+                  env:
+                    TERRAFORM_VERSION: 1.17.3
+                    TERRAFORM_SHA256: c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+
+                - task: AzureCLI@2
+                  displayName: Terraform plan, policy check, and apply
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      : "${SSH_SOURCE_CIDR:?Enter your admin public IP CIDR when starting the pipeline}"
+                      : "${TF_VAR_subscription_id:?Set subscription_id in the nextops-terraform variable group}"
+                      : "${TF_VAR_admin_passwords:?Set the secret admin_passwords map in the nextops-terraform variable group}"
+
+                      python3 - "$SSH_SOURCE_CIDR" <<'PY'
+                      import ipaddress
+                      import sys
+
+                      try:
+                          ipaddress.ip_network(sys.argv[1], strict=False)
+                      except ValueError as error:
+                          raise SystemExit(f"Invalid SSH source CIDR: {error}")
+                      PY
+
+                      export TF_VAR_ssh_source_address_prefix="$SSH_SOURCE_CIDR"
+
+                      cd "$TERRAFORM_DIRECTORY"
+                      plan_dir="$(mktemp -d)"
+                      chmod 700 "$plan_dir"
+                      trap 'rm -rf "$plan_dir"' EXIT
+
+                      terraform init -input=false -reconfigure
+                      terraform validate
+                      terraform plan -input=false -out="$plan_dir/tfplan"
+                      terraform show -json "$plan_dir/tfplan" > "$plan_dir/plan.json"
+
+                      docker run --rm \
+                        -v "$(Build.SourcesDirectory):/repo:ro" \
+                        -v "$plan_dir:/plan:ro" \
+                        openpolicyagent/conftest:v0.71.1 \
+                        test --policy /repo/policies/terraform /plan/plan.json
+
+                      terraform apply -input=false -auto-approve "$plan_dir/tfplan"
+                  env:
+                    TERRAFORM_DIRECTORY: $(Build.SourcesDirectory)/environments/${{ parameters.environment }}
+                    TF_VAR_subscription_id: $(subscription_id)
+                    TF_VAR_admin_passwords: $(admin_passwords)
+                    SSH_SOURCE_CIDR: ${{ parameters.ssh_source_address_prefix }}

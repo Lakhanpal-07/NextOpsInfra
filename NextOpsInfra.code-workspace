@@ -1,0 +1,20 @@
+{
+  "folders": [
+    {
+      "name": "Modules",
+      "path": "Modules"
+    },
+    {
+      "name": "dev",
+      "path": "environments/dev"
+    },
+    {
+      "name": "qa",
+      "path": "environments/qa"
+    },
+    {
+      "name": "prod",
+      "path": "environments/prod"
+    }
+  ]
+}
