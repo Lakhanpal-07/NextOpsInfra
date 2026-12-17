@@ -21,7 +21,7 @@ If the backend configuration changes in an already initialized working
 directory, reconfigure it with `terraform init -reconfigure`; this selects the
 configured backend without migrating the previous state.
 
-## Azure DevOps deployment pipeline
+## Azure DevOps deployment pipeline............
 
 `azure-pipelines.yml` is manually triggered; select `dev`, `qa`, or `prod` when
 starting a run. It runs Checkov, KICS, Trivy (including secret scanning),
