@@ -28,7 +28,7 @@ starting a run. It runs Checkov, KICS, Trivy (including secret scanning),
 Terraform validation and planning, a Conftest policy check, then applies the
 same plan. The deployment job targets an Azure DevOps Environment with the
 selected name. Configure approval checks on the `prod` environment before
-using it.
+using it. may use other way.
 
 Create and authorize an Azure DevOps variable group named `nextops-terraform`
 with `azureServiceConnection` and `subscription_id`. Add `admin_passwords` as
