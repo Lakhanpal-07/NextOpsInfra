@@ -24,7 +24,7 @@ configured backend without migrating the previous state.
 ## Azure DevOps deployment pipeline............
 
 `azure-pipelines.yml` is manually triggered; select `dev`, `qa`, or `prod` when
-starting a run. It runs Checkov, KICS, Trivy (including secret scanning),
+starting a run. It runs Checkov, KICS, Trivy (including secret scanning),.....
 Terraform validation and planning, a Conftest policy check, then applies the
 same plan. The deployment job targets an Azure DevOps Environment with the
 selected name. Configure approval checks on the `prod` environment before
